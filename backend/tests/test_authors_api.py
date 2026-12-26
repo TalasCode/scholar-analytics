@@ -1,0 +1,57 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from app.api.routes import authors
+from app.scraper.fetcher import ScholarBlockedError
+from app.scraper.profile_parser import parse_profile_html
+
+
+def test_import_read_export_delete(client: TestClient, sample_html: str) -> None:
+    created = client.post("/api/authors/import-html", json={"html": sample_html})
+    assert created.status_code == 200
+    body = created.json()
+    assert body["analytics"]["publication_count"] == 9
+    assert body["analytics"]["computed_h_index"] == 7
+    assert body["analytics"]["top_venues"][0]["count"] == 3
+    assert body["analytics"]["top_coauthors"][0] == {"label": "B Sample", "count": 4}
+
+    # Importing again updates the record instead of duplicating it.
+    client.post("/api/authors/import-html", json={"html": sample_html})
+    assert len(client.get("/api/authors").json()) == 1
+
+    path = f"/api/authors/{body['id']}"
+    assert "Edge scheduling" in client.get(f"{path}/export.csv").text
+    assert client.delete(path).status_code == 204
+    assert client.get(path).status_code == 404
+
+
+def test_invalid_input_is_rejected(client: TestClient) -> None:
+    assert client.post("/api/authors/import", json={"profile": "nope"}).status_code == 422
+    assert client.post("/api/authors/import-html", json={"html": "<p>x</p>"}).status_code == 422
+
+
+def test_refresh(client: TestClient, sample_html: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    saved = client.post("/api/authors/import-html", json={"html": sample_html, "profile": "AbCd_123-xYz"}).json()
+    fresh = parse_profile_html(sample_html)
+    fresh.citations = 500
+    monkeypatch.setattr(authors, "fetch_profile", lambda scholar_id: (fresh, False))
+
+    refreshed = client.post(f"/api/authors/{saved['id']}/refresh").json()
+
+    assert (refreshed["id"], refreshed["citations"], refreshed["source"]) == (saved["id"], 500, "live")
+    assert len(refreshed["publications"]) == 9
+
+
+def test_failed_or_impossible_refresh_keeps_data(
+    client: TestClient, sample_html: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    local = client.post("/api/authors/import-html", json={"html": sample_html}).json()
+    assert client.post(f"/api/authors/{local['id']}/refresh").status_code == 422
+
+    def blocked(scholar_id: str) -> None:
+        raise ScholarBlockedError("blocked")
+
+    monkeypatch.setattr(authors, "fetch_profile", blocked)
+    saved = client.post("/api/authors/import-html", json={"html": sample_html, "profile": "AbCd_123-xYz"}).json()
+    assert client.post(f"/api/authors/{saved['id']}/refresh").status_code == 503
+    assert client.get(f"/api/authors/{saved['id']}").json()["citations"] == 341
