@@ -2,16 +2,17 @@ import csv
 import io
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.session import get_session
-from app.models import Author
+from app.models import Author, Publication
 from app.schemas.profile import (
     AuthorDetail,
     AuthorSummary,
     HtmlImportRequest,
     ImportRequest,
+    LibraryStats,
     PublicationData,
 )
 from app.scraper.fetcher import (
@@ -97,6 +98,14 @@ def import_from_html(body: HtmlImportRequest, session: Session = Depends(get_ses
 @router.get("", response_model=list[AuthorSummary])
 def list_authors(session: Session = Depends(get_session)) -> list[Author]:
     return list(session.scalars(select(Author).order_by(Author.imported_at.desc())))
+
+
+@router.get("/stats", response_model=LibraryStats)
+def library_stats(session: Session = Depends(get_session)) -> LibraryStats:
+    return LibraryStats(
+        author_count=session.scalar(select(func.count()).select_from(Author)) or 0,
+        publication_count=session.scalar(select(func.count()).select_from(Publication)) or 0,
+    )
 
 
 @router.get("/{author_id}", response_model=AuthorDetail)

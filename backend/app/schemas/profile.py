@@ -42,6 +42,11 @@ class HtmlImportRequest(BaseModel):
     profile: str | None = Field(default=None, max_length=500)
 
 
+class LibraryStats(BaseModel):
+    author_count: int
+    publication_count: int
+
+
 class AuthorSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -49,8 +54,10 @@ class AuthorSummary(BaseModel):
     scholar_id: str
     name: str
     affiliation: str | None
+    photo_url: str | None = None
     citations: int | None
     h_index: int | None
+    i10_index: int | None = None
     source: str
     imported_at: datetime
 
@@ -81,7 +88,6 @@ class Analytics(BaseModel):
 
 class AuthorDetail(AuthorSummary):
     email_domain: str | None
-    photo_url: str | None
     interests: list[str]
     citations_recent: int | None
     h_index_recent: int | None
